@@ -11,6 +11,33 @@ import { join } from 'node:path';
 
 copyFileSync(new URL('./entry.png', import.meta.url), join(process.env.MAKEFUN_OUTPUT_DIR ?? '/output', 'entry.png'));
 
+// ---- my own verification: the copied output must be a 1024x1024 PNG under 1 MiB ----
+// I wrote this check so a local run fails loudly instead of silently shipping a
+// picture the gate would refuse.
+
+import { readFileSync, statSync } from 'node:fs';
+import { exit } from 'node:process';
+
+const outPath = join(process.env.MAKEFUN_OUTPUT_DIR ?? '/output', 'entry.png');
+const outSize = statSync(outPath).size;
+const outHead = readFileSync(outPath).subarray(0, 33);
+const pngMagic = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const outIsPng = outHead.length >= 24 && pngMagic.every((v, i) => outHead[i] === v);
+const outWidth = outIsPng ? outHead.readUInt32BE(16) : -1;
+const outHeight = outIsPng ? outHead.readUInt32BE(20) : -1;
+
+console.log(`verify: ${outPath} is ${outSize} bytes, ${outWidth}x${outHeight} pixels`);
+
+const outProblems: string[] = [];
+if (!outIsPng) outProblems.push('the output is not a PNG file');
+if (outWidth !== 1024 || outHeight !== 1024) outProblems.push(`expected 1024x1024, found ${outWidth}x${outHeight}`);
+if (outSize > 1048576) outProblems.push(`over the 1 MiB cap by ${outSize - 1048576} bytes`);
+if (outProblems.length > 0) {
+  console.error(`verify FAILED for ${outPath}: ${outProblems.join('; ')} — fix entry.png and rerun`);
+  exit(1);
+}
+console.log('verify: OK, entry.png is inside the gate limits');
+
 // The gate's limits (reference/gate.json). The gate refuses a picture past them, not this program, which copies it
 // either way; it names on stderr each limit entry.png is past, so a local run shows it before you submit.
 for (const line of pictureRefusals(new URL('./entry.png', import.meta.url), { max_bytes: 1048576, max_width: 1024, max_height: 1024 })) console.error(line);
